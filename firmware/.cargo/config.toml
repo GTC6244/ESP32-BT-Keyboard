@@ -1,0 +1,18 @@
+[build]
+target = "xtensa-esp32-espidf"
+
+[target.xtensa-esp32-espidf]
+linker = "ldproxy"
+# `cargo run --release` flashes and opens a monitor. Set ESPFLASH_PORT (e.g.
+# /dev/cu.usbserial-0001) to skip the port prompt.
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32"
+# Same ESP-IDF release esp32-nimble 0.14 is tested against. The IDF checkout
+# and its tools are installed under firmware/.embuild/ on the first build.
+ESP_IDF_VERSION = "v5.4.5"

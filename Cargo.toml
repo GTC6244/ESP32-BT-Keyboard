@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["protocol", "cli"]
+# The firmware needs the Xtensa `esp` toolchain and its own target, so it is
+# built separately from `firmware/` and is not part of this workspace.
+exclude = ["firmware"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/GTC6244/ESP32-BT-Keyboard"

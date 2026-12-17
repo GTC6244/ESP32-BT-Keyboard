@@ -1,0 +1,32 @@
+[package]
+name = "bt-kbd-firmware"
+description = "ESP32 BLE HID keyboard driven over UART0 by the bt-kbd CLI"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+resolver = "2"
+
+# Built with the Xtensa `esp` toolchain (see rust-toolchain.toml); not part of
+# the host workspace at the repo root.
+[workspace]
+
+[[bin]]
+name = "bt-kbd-firmware"
+harness = false # no test harness on the target; logic is tested in `protocol`
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[dependencies]
+anyhow = "1"
+log = "0.4"
+esp-idf-svc = "0.54"
+esp32-nimble = "0.14"
+bt-kbd-protocol = { path = "../protocol" }
+
+[build-dependencies]
+embuild = "0.33"
