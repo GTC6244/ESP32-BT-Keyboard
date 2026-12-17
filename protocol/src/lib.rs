@@ -15,7 +15,7 @@ pub use keys::{
     char_to_stroke, parse_combo, parse_key_name, resolve_alias, text_to_strokes, Combo, Key,
     KeyStroke, IOS_SHORTCUTS,
 };
-pub use line::{escape, unescape, Command, Response, MAX_LINE_LEN};
+pub use line::{escape, unescape, Command, LineAssembler, Response, MAX_LINE_LEN};
 
 use std::fmt;
 

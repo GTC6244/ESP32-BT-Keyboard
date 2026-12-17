@@ -20,7 +20,7 @@ use esp_idf_svc::hal::{
     uart::{config::Config as UartConfig, UartDriver},
     units::Hertz,
 };
-use protocol::{device::HidBackend, Response, MAX_LINE_LEN};
+use protocol::{device::HidBackend, LineAssembler};
 
 const DEVICE_NAME: &str = "ESP32 Keyboard";
 const KEYBOARD_ID: u8 = 0x01;
@@ -166,33 +166,21 @@ fn main() -> anyhow::Result<()> {
     // Not a protocol line (no '@'), so the CLI skips it; handy when monitoring.
     write_line(&uart, "bt-kbd firmware ready");
 
-    let mut line: Vec<u8> = Vec::with_capacity(MAX_LINE_LEN);
-    let mut overflow = false;
+    let mut lines = LineAssembler::new();
     let mut buf = [0u8; 64];
     loop {
         // Short timeout (in ticks) so we get partial reads instead of waiting
         // for a full buffer.
         let n = uart.read(&mut buf, 2).unwrap_or(0);
         for &b in &buf[..n] {
-            if b != b'\n' {
-                if line.len() < MAX_LINE_LEN {
-                    line.push(b);
-                } else {
-                    overflow = true;
-                }
+            let Some(line) = lines.push(b) else {
                 continue;
-            }
-            let reply = if overflow {
-                Response::err(format!("line too long (max {MAX_LINE_LEN} bytes)"))
-            } else {
-                match std::str::from_utf8(&line) {
-                    Ok(text) => protocol::device::handle_line(&mut keyboard, text),
-                    Err(_) => Response::err("invalid UTF-8"),
-                }
+            };
+            let reply = match line {
+                Ok(text) => protocol::device::handle_line(&mut keyboard, &text),
+                Err(reply) => reply,
             };
             write_line(&uart, &reply.encode());
-            line.clear();
-            overflow = false;
         }
     }
 }

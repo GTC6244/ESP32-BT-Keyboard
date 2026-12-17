@@ -171,6 +171,52 @@ impl Response {
     }
 }
 
+/// Splits the raw UART byte stream into command lines (board side).
+///
+/// Bytes are collected up to each `\n`. A line longer than [`MAX_LINE_LEN`]
+/// bytes is dropped and answered with an error once its newline arrives, and
+/// a line that is not valid UTF-8 is rejected. Either way the next line
+/// starts clean.
+#[derive(Debug, Default)]
+pub struct LineAssembler {
+    buf: Vec<u8>,
+    overflow: bool,
+}
+
+impl LineAssembler {
+    pub fn new() -> Self {
+        Self {
+            buf: Vec::with_capacity(MAX_LINE_LEN),
+            overflow: false,
+        }
+    }
+
+    /// Feeds one received byte. Returns `None` until a newline completes a
+    /// line, then `Ok(line)` (without the `\n`) or `Err(reply)` with the error
+    /// reply to send instead of running the line.
+    pub fn push(&mut self, byte: u8) -> Option<Result<String, Response>> {
+        if byte != b'\n' {
+            if self.buf.len() < MAX_LINE_LEN {
+                self.buf.push(byte);
+            } else {
+                self.overflow = true;
+            }
+            return None;
+        }
+        let result = if self.overflow {
+            Err(Response::err(format!(
+                "line too long (max {MAX_LINE_LEN} bytes)"
+            )))
+        } else {
+            String::from_utf8(std::mem::take(&mut self.buf))
+                .map_err(|_| Response::err("invalid UTF-8"))
+        };
+        self.buf.clear();
+        self.overflow = false;
+        Some(result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +390,57 @@ mod tests {
         ] {
             assert_eq!(Response::parse(line), None, "{line:?}");
         }
+    }
+
+    fn feed(asm: &mut LineAssembler, bytes: &[u8]) -> Vec<Result<String, Response>> {
+        bytes.iter().filter_map(|&b| asm.push(b)).collect()
+    }
+
+    #[test]
+    fn assembler_splits_lines() {
+        let mut asm = LineAssembler::new();
+        assert!(feed(&mut asm, b"PI").is_empty());
+        assert_eq!(
+            feed(&mut asm, b"NG\nSTATUS\r\n\nTYPE a b\n"),
+            vec![
+                Ok("PING".to_string()),
+                Ok("STATUS\r".to_string()),
+                Ok(String::new()),
+                Ok("TYPE a b".to_string()),
+            ]
+        );
+        // A CRLF line still decodes.
+        assert_eq!(Command::decode("STATUS\r").unwrap(), Command::Status);
+    }
+
+    #[test]
+    fn assembler_rejects_overlong_lines_then_recovers() {
+        let mut asm = LineAssembler::new();
+        let exact = vec![b'a'; MAX_LINE_LEN];
+        assert!(feed(&mut asm, &exact).is_empty());
+        assert_eq!(feed(&mut asm, b"\n"), vec![Ok("a".repeat(MAX_LINE_LEN))]);
+
+        let long = vec![b'a'; MAX_LINE_LEN + 500];
+        assert!(feed(&mut asm, &long).is_empty());
+        let out = feed(&mut asm, b"\nPING\n");
+        assert_eq!(out.len(), 2);
+        match &out[0] {
+            Err(r) => assert!(r.encode().starts_with("@ERR line too long"), "{r:?}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(out[1], Ok("PING".to_string()));
+    }
+
+    #[test]
+    fn assembler_rejects_invalid_utf8_then_recovers() {
+        let mut asm = LineAssembler::new();
+        let out = feed(&mut asm, b"TYPE \xff\xfe\nTYPE \xc3\xa9\n");
+        assert_eq!(
+            out,
+            vec![
+                Err(Response::err("invalid UTF-8")),
+                Ok("TYPE é".to_string())
+            ]
+        );
     }
 }
