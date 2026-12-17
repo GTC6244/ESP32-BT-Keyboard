@@ -195,6 +195,33 @@ mod tests {
     }
 
     #[test]
+    fn ok_replies_are_recognised_by_the_host() {
+        let mut hid = connected();
+        for line in [
+            "PING",
+            "STATUS",
+            "RELEASE",
+            "TYPE Hello, World! 123\\n",
+            "TYPE ",
+            "KEY return",
+            "KEY F5",
+            "COMBO shift+cmd+A",
+            "COMBO cmd++",
+        ] {
+            let cmd = Command::decode(line).unwrap();
+            match handle_line(&mut hid, line) {
+                Response::Ok(msg) => assert!(cmd.is_ok_reply(&msg), "{line:?} -> {msg:?}"),
+                r => panic!("{line:?} -> {r:?}"),
+            }
+        }
+        hid.connected = false;
+        let Response::Ok(msg) = handle_line(&mut hid, "STATUS") else {
+            panic!()
+        };
+        assert!(Command::Status.is_ok_reply(&msg));
+    }
+
+    #[test]
     fn bad_lines_get_err() {
         let mut hid = connected();
         for line in ["", "HELLO", "KEY", "KEY bogus", "COMBO a", "PING extra"] {

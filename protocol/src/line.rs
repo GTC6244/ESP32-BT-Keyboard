@@ -72,6 +72,22 @@ impl Command {
         }
     }
 
+    /// Whether `msg` is the `@OK` reply the board sends for this command.
+    ///
+    /// Every `@OK` reply is predictable from its command, so the host can tell
+    /// a late reply to an earlier (timed-out) command apart from the reply to
+    /// the command it just sent.
+    pub fn is_ok_reply(&self, msg: &str) -> bool {
+        match self {
+            Command::Ping => msg == "pong",
+            Command::Status => msg == "connected" || msg == "advertising",
+            Command::Release => msg == "released",
+            Command::Type(text) => msg == format!("typed {}", text.chars().count()),
+            Command::Key(key) => msg == format!("key {}", key.name),
+            Command::Combo(combo) => msg == format!("combo {}", combo.spec()),
+        }
+    }
+
     /// Decodes one line (a trailing `\r`/`\n` is ignored). The verb is
     /// case-insensitive.
     pub fn decode(line: &str) -> Result<Command, ProtocolError> {
@@ -273,6 +289,31 @@ mod tests {
             Command::decode("TYPE bad\\q"),
             Err(ProtocolError::BadEscape(_))
         ));
+    }
+
+    #[test]
+    fn ok_replies_match_their_command() {
+        let cases = [
+            (Command::Ping, "pong"),
+            (Command::Status, "connected"),
+            (Command::Status, "advertising"),
+            (Command::Release, "released"),
+            (Command::Type("Hi!\n".into()), "typed 4"),
+            (Command::Type(String::new()), "typed 0"),
+            (Command::Key(parse_key_name("ENTER").unwrap()), "key enter"),
+            (
+                Command::Combo(parse_combo("shift+cmd+A").unwrap()),
+                "combo shift+cmd+a",
+            ),
+        ];
+        for (cmd, msg) in &cases {
+            assert!(cmd.is_ok_reply(msg), "{cmd:?} / {msg}");
+        }
+        assert!(!Command::Ping.is_ok_reply("typed 3"));
+        assert!(!Command::Status.is_ok_reply("pong"));
+        assert!(!Command::Type("abc".into()).is_ok_reply("typed 200"));
+        assert!(!Command::Key(parse_key_name("a").unwrap()).is_ok_reply("key enter"));
+        assert!(!Command::Combo(parse_combo("cmd+h").unwrap()).is_ok_reply("combo cmd+tab"));
     }
 
     #[test]

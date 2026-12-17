@@ -125,6 +125,9 @@ impl<T: Transport> Client<T> {
                     })
                 }
                 Some(reply) => match Response::parse(&reply) {
+                    // A late reply to an earlier command (one that timed out
+                    // while the board was still typing): not ours, skip it.
+                    Some(Response::Ok(msg)) if !cmd.is_ok_reply(&msg) => continue,
                     Some(Response::Ok(msg)) => return Ok(msg),
                     Some(Response::Err(msg)) => return Err(ClientError::Device(msg)),
                     None => continue,
@@ -307,6 +310,18 @@ mod tests {
         );
         assert!(e.is_link_error());
         assert!(e.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn stale_ok_replies_from_earlier_commands_are_skipped() {
+        let mut c = client(MockTransport::new(|line| match line {
+            "STATUS" => lines(&["@OK typed 200", "@OK pong", "@OK advertising"]),
+            "PING" => lines(&["@OK combo cmd+h", "@OK pong"]),
+            _ => lines(&["@OK typed 999", "@OK key enter", "@OK typed 2"]),
+        }));
+        assert_eq!(c.status().unwrap(), "advertising");
+        assert_eq!(c.ping().unwrap(), "pong");
+        assert_eq!(c.type_text("hi").unwrap(), "typed 2");
     }
 
     #[test]

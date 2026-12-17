@@ -141,7 +141,8 @@ or in `.mcp.json`:
 
 115200 8N1 on UART0. One command per `\n`-terminated line; exactly one reply line
 per command, starting with `@`. Other lines (ESP-IDF logs, boot messages) are not
-replies and the CLI skips them.
+replies and the CLI skips them. Every `@OK` reply is predictable from its command, so
+the CLI also skips a late `@OK` left over from an earlier command that timed out.
 
 | Command          | Reply                                                  |
 |------------------|--------------------------------------------------------|
