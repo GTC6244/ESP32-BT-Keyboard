@@ -1,0 +1,14 @@
+[package]
+name = "bt-kbd-protocol"
+description = "Serial line protocol, key tables and command dispatch shared by the ESP32 BLE keyboard firmware and the bt-kbd CLI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "protocol"
+
+# No dependencies on purpose: this crate is compiled for both the host and the
+# xtensa-esp32-espidf target.
+[dependencies]

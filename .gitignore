@@ -1,0 +1,4 @@
+target/
+.embuild/
+firmware/sdkconfig
+*.log
