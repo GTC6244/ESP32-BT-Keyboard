@@ -168,3 +168,116 @@ pub async fn serve(connect: Connector) -> anyhow::Result<()> {
     service.waiting().await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::mock::MockTransport;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    /// A connector whose n-th connection (0-based) gets `make(n)`, plus a
+    /// counter of how many times it was called.
+    fn connector(
+        make: impl Fn(usize) -> anyhow::Result<MockTransport> + Send + Sync + 'static,
+    ) -> (Connector, Arc<AtomicUsize>) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let c = count.clone();
+        let connect: Connector = Arc::new(move || {
+            let n = c.fetch_add(1, Ordering::SeqCst);
+            let transport: Box<dyn Transport> = Box::new(make(n)?);
+            Ok(Client::new(transport, Duration::from_millis(20)))
+        });
+        (connect, count)
+    }
+
+    #[tokio::test]
+    async fn opens_lazily_and_reuses_the_client() {
+        let (connect, count) = connector(|_| Ok(MockTransport::board(true)));
+        let server = KeyboardServer::new(connect);
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+
+        assert_eq!(server.status().await.unwrap(), "connected");
+        let typed = server
+            .type_text(Parameters(TypeTextArgs {
+                text: "Hi!\n".into(),
+            }))
+            .await;
+        assert_eq!(typed.unwrap(), "typed 4");
+        let key = server
+            .press_key(Parameters(PressKeyArgs {
+                key: "Enter".into(),
+            }))
+            .await;
+        assert_eq!(key.unwrap(), "key enter");
+        let combo = server
+            .key_combo(Parameters(KeyComboArgs {
+                combo: "cmd+space".into(),
+            }))
+            .await;
+        assert_eq!(combo.unwrap(), "combo cmd+space");
+        let home = server
+            .ios_shortcut(Parameters(IosShortcutArgs {
+                name: "home".into(),
+            }))
+            .await;
+        assert_eq!(home.unwrap(), "combo cmd+h");
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn device_and_input_errors_keep_the_client() {
+        let (connect, count) = connector(|_| Ok(MockTransport::board(false)));
+        let server = KeyboardServer::new(connect);
+        let e = server
+            .press_key(Parameters(PressKeyArgs {
+                key: "enter".into(),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(e, "device error: not connected");
+        let e = server
+            .type_text(Parameters(TypeTextArgs {
+                text: "café".into(),
+            }))
+            .await
+            .unwrap_err();
+        assert!(e.contains('é'), "{e}");
+        assert_eq!(server.status().await.unwrap(), "advertising");
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn reconnects_after_a_link_error() {
+        // First connection never answers (timeout); the second is a live board.
+        let (connect, count) = connector(|n| {
+            Ok(if n == 0 {
+                MockTransport::new(|_| vec![])
+            } else {
+                MockTransport::board(true)
+            })
+        });
+        let server = KeyboardServer::new(connect);
+        let e = server.status().await.unwrap_err();
+        assert!(e.contains("timed out"), "{e}");
+        assert_eq!(server.status().await.unwrap(), "connected");
+        assert_eq!(server.status().await.unwrap(), "connected");
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn open_failures_are_retried_on_the_next_call() {
+        let (connect, count) = connector(|n| {
+            if n == 0 {
+                Err(anyhow::anyhow!("opening serial port /dev/nope"))
+            } else {
+                Ok(MockTransport::board(true))
+            }
+        });
+        let server = KeyboardServer::new(connect);
+        let e = server.status().await.unwrap_err();
+        assert!(e.contains("/dev/nope"), "{e}");
+        assert_eq!(server.status().await.unwrap(), "connected");
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+}
