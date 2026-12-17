@@ -62,14 +62,20 @@ pub enum Cmd {
     Mcp,
 }
 
+/// Upper bound for `--timeout` (one day). Keeps `Instant + timeout` from
+/// overflowing and rejects values `Duration` can't represent.
+const MAX_TIMEOUT_SECS: f64 = 86_400.0;
+
 fn parse_timeout(s: &str) -> Result<Duration, String> {
     let secs: f64 = s
         .parse()
         .map_err(|_| format!("not a number of seconds: {s:?}"))?;
-    if !(secs > 0.0 && secs.is_finite()) {
-        return Err("timeout must be a positive number of seconds".into());
+    if !(secs > 0.0 && secs <= MAX_TIMEOUT_SECS) {
+        return Err(format!(
+            "timeout must be a positive number of seconds, at most {MAX_TIMEOUT_SECS}"
+        ));
     }
-    Ok(Duration::from_secs_f64(secs))
+    Duration::try_from_secs_f64(secs).map_err(|e| e.to_string())
 }
 
 /// Runs one (non-MCP) subcommand against a client. `stdin` is only read for
@@ -219,6 +225,8 @@ mod tests {
         let cli = parse(&["status", "--timeout", "10"]);
         assert_eq!(cli.timeout, Duration::from_secs(10));
         assert_eq!(parse(&["mcp"]).command, Cmd::Mcp);
+        let cli = parse(&["--timeout", "86400", "ping"]);
+        assert_eq!(cli.timeout, Duration::from_secs(86_400));
     }
 
     #[test]
@@ -230,6 +238,11 @@ mod tests {
             &["key"],
             &["--timeout", "0", "ping"],
             &["--timeout", "abc", "ping"],
+            &["--timeout", "-1", "ping"],
+            &["--timeout", "NaN", "ping"],
+            &["--timeout", "inf", "ping"],
+            &["--timeout", "1e30", "ping"],
+            &["--timeout", "86401", "ping"],
             &["ping", "extra"],
         ] {
             let mut argv = vec!["bt-kbd"];
